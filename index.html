@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LegalLens | Expert Analyzer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header class="no-print">
+            <div class="header-titles">
+                <h1>LegalLens</h1>
+                <p>Advanced detection of implicit risks and vague terms.</p>
+            </div>
+            <div class="privacy-badge">🔒 We process in memory. Zero data stored.</div>
+        </header>
+
+        <div class="controls no-print">
+            <div class="toggles">
+                <label>Mode:</label>
+                <select id="modeSelect">
+                    <option value="quick">⚡ Quick Scan</option>
+                    <option value="deep" selected>🔍 Deep Analysis</option>
+                </select>
+            </div>
+            <div class="actions">
+                <button id="sampleBtn" class="secondary-btn">Load Test Sample</button>
+                <button id="printBtn" class="secondary-btn hidden">📥 Download PDF</button>
+            </div>
+        </div>
+
+        <main class="app-grid">
+            <section class="document-panel">
+                <textarea id="legalText" placeholder="Paste Terms & Conditions here..."></textarea>
+                <div id="textView" class="text-view hidden"></div>
+                <div class="status-bar no-print">
+                    <span id="tokenCount">Words: 0</span>
+                    <div>
+                        <button id="editBtn" class="secondary-btn hidden" style="margin-right: 10px;">Edit / Clear Text</button>
+                        <button id="analyzeBtn" class="primary-btn">Analyze Agreement</button>
+                    </div>
+                </div>
+            </section>
+
+            <section class="insights-panel">
+                <div id="loading" class="loading-state hidden no-print">
+                    <div class="spinner"></div>
+                    <h3 id="loadingText">Extracting clauses...</h3>
+                    <p>Please wait while we review the text.</p>
+                </div>
+
+                <div id="emptyState" class="empty-state no-print">
+                    <p>Results will appear here.</p>
+                </div>
+
+                <div id="results" class="results-view hidden">
+                    <div class="score-dashboard">
+                        <div class="score-card">
+                            <span>Risk Score</span>
+                            <h2 id="overallScore">0/100</h2>
+                        </div>
+                        <div class="score-card">
+                            <span>Confidence</span>
+                            <h2 id="confidenceScore">0%</h2>
+                        </div>
+                    </div>
+
+                    <div class="card bottom-line-card">
+                        <h3><span class="icon">💡</span> The Bottom Line</h3>
+                        <p id="res-summary"></p>
+                    </div>
+
+                    <div class="card flag-card">
+                        <h3><span class="icon">🚨</span> Critical Red Flags</h3>
+                        <ul id="res-flags" class="evidence-list"></ul>
+                    </div>
+
+                    <div class="card risk-card">
+                        <h3><span class="icon">⚠️</span> Standard Risks & Ambiguities</h3>
+                        <ul id="res-risks" class="evidence-list"></ul>
+                    </div>
+
+                    <div class="card data-card">
+                        <h3><span class="icon">📊</span> Data Collected</h3>
+                        <ul id="res-data" class="pill-list"></ul>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        const textarea = document.getElementById('legalText');
+        const textView = document.getElementById('textView');
+        const tokenCount = document.getElementById('tokenCount');
+        const analyzeBtn = document.getElementById('analyzeBtn');
+        const editBtn = document.getElementById('editBtn');
+        const loading = document.getElementById('loading');
+        const emptyState = document.getElementById('emptyState');
+        const results = document.getElementById('results');
+        const printBtn = document.getElementById('printBtn');
+        const sampleBtn = document.getElementById('sampleBtn');
+        
+        let originalSourceText = "";
+
+        sampleBtn.addEventListener('click', () => {
+            textarea.value = "To improve our services and enhance your experience, we may analyze your interactions and usage patterns. We reserve the right to update these terms at any time. We share some basic profile data with service providers to ensure necessary functionality.";
+            textarea.dispatchEvent(new Event('input'));
+        });
+
+        textarea.addEventListener('input', () => {
+            const words = textarea.value.trim() ? textarea.value.trim().split(/\s+/).length : 0;
+            tokenCount.textContent = `Words: ${words} (Est. Tokens: ${Math.round(words*1.3)})`;
+            tokenCount.style.color = words > 15000 ? '#ff4d4d' : '#8b949e';
+        });
+
+        printBtn.addEventListener('click', () => window.print());
+
+        editBtn.addEventListener('click', () => {
+            textView.classList.add('hidden');
+            textarea.classList.remove('hidden');
+            editBtn.classList.add('hidden');
+            analyzeBtn.classList.remove('hidden');
+            results.classList.add('hidden');
+            printBtn.classList.add('hidden');
+            emptyState.classList.remove('hidden');
+            textarea.focus();
+        });
+
+        const loadingSteps = ["Semantic classification...", "Python deterministic math...", "Generating impact statements..."];
+        let loaderInterval;
+
+        analyzeBtn.addEventListener('click', async () => {
+            const text = textarea.value.trim();
+            if (!text) return alert("Input required.");
+
+            originalSourceText = text;
+            textarea.classList.add('hidden');
+            textView.classList.remove('hidden');
+            textView.textContent = text; 
+            
+            analyzeBtn.disabled = true;
+            emptyState.classList.add('hidden');
+            results.classList.add('hidden');
+            loading.classList.remove('hidden');
+
+            let step = 0;
+            document.getElementById('loadingText').textContent = loadingSteps[0];
+            loaderInterval = setInterval(() => {
+                step = (step + 1) % loadingSteps.length;
+                document.getElementById('loadingText').textContent = loadingSteps[step];
+            }, 2000);
+
+            try {
+                const mode = document.getElementById('modeSelect').value;
+                const response = await fetch('/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text, mode })
+                });
+
+                const data = await response.json();
+                clearInterval(loaderInterval);
+                
+                if (!response.ok) throw new Error(data.error || "System failure.");
+
+                populateDashboard(data);
+                
+                loading.classList.add('hidden');
+                results.classList.remove('hidden');
+                printBtn.classList.remove('hidden');
+                analyzeBtn.classList.add('hidden');
+                editBtn.classList.remove('hidden');
+
+            } catch (error) {
+                console.error(error);
+                alert("Error connecting to engine. Check terminal.");
+                textarea.classList.remove('hidden');
+                textView.classList.add('hidden');
+                analyzeBtn.disabled = false;
+            } finally {
+                clearInterval(loaderInterval);
+                loading.classList.add('hidden');
+            }
+        });
+
+        function populateDashboard(data) {
+            document.getElementById('overallScore').textContent = `${data.risk_score || 0}/100`;
+            document.getElementById('overallScore').style.color = data.risk_score >= 65 ? 'var(--danger)' : (data.risk_score >= 41 ? 'var(--warning)' : 'var(--safe)');
+            document.getElementById('confidenceScore').textContent = `${data.confidence || 0}%`;
+            document.getElementById('res-summary').textContent = data.summary || "No clear summary available.";
+
+            populateEvidenceList('res-flags', data.red_flags, 'critical');
+            populateEvidenceList('res-risks', data.risks, 'warning');
+            
+            const dataList = document.getElementById('res-data');
+            dataList.innerHTML = '';
+            if(!data.data_collected || data.data_collected.length === 0) {
+                dataList.innerHTML = '<li class="data-pill">No explicit data tracking found.</li>';
+            } else {
+                data.data_collected.forEach(d => {
+                    const li = document.createElement('li');
+                    li.className = 'data-pill';
+                    li.textContent = d;
+                    dataList.appendChild(li);
+                });
+            }
+        }
+
+        function populateEvidenceList(elementId, items, level) {
+            const list = document.getElementById(elementId);
+            list.innerHTML = '';
+            
+            if (!items || items.length === 0) {
+                list.innerHTML = '<li class="clean">No major issues detected here.</li>';
+                return;
+            }
+
+            items.forEach(item => {
+                const li = document.createElement('li');
+                li.className = 'evidence-item';
+                
+                let formattedExplanation = item.explanation;
+                if (formattedExplanation && formattedExplanation.includes("What this means for you:")) {
+                    formattedExplanation = formattedExplanation.replace(
+                        "What this means for you:", 
+                        "<br><span class='impact-text'>What this means for you:</span><br>"
+                    );
+                }
+
+                li.innerHTML = `
+                    <div class="item-header">
+                        <span class="category-tag">[${item.category}]</span> 
+                        <strong>${item.issue}</strong> <span class="severity-badge">Sev: ${item.severity}/10</span>
+                    </div>
+                    <div class="item-evidence" data-quote="${escapeHtml(item.evidence || '')}">
+                        <em>"${item.evidence || 'No direct quote provided.'}"</em>
+                    </div>
+                    <div class="item-explanation">
+                        ↳ ${formattedExplanation}
+                    </div>
+                `;
+
+                li.addEventListener('mouseenter', () => highlightText(item.evidence, level));
+                li.addEventListener('mouseleave', () => clearHighlight());
+                list.appendChild(li);
+            });
+        }
+
+        function highlightText(quote, level) {
+            if (!quote) return;
+            const className = level === 'critical' ? 'highlight-red' : 'highlight-yellow';
+            const safeQuote = quote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(`(${safeQuote})`, 'gi');
+            
+            const newHTML = originalSourceText.replace(regex, `<mark class="${className}">$1</mark>`);
+            textView.innerHTML = newHTML;
+            const mark = textView.querySelector('mark');
+            if(mark) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        function clearHighlight() { textView.textContent = originalSourceText; }
+        function escapeHtml(unsafe) { return (unsafe || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;"); }
+    </script>
+</body>
+</html>
